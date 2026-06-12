@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OIC MULTI-CAR REALTIME TRACKER</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        body { margin: 0; padding: 0; background: #111; font-family: sans-serif; height: 100vh; display: flex; flex-direction: column; }
+        #header { background: #000; color: #fff; padding: 10px 20px; display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #333; }
+        #title { font-size: 20px; font-weight: bold; letter-spacing: 2px; color: #00ffff; }
+        #list_panel { display: flex; gap: 15px; font-family: monospace; font-size: 14px; overflow-x: auto; white-space: nowrap; max-width: 70%; padding: 5px 0; }
+        .car-status-box { background: #222; border: 1px solid #444; padding: 4px 10px; border-radius: 4px; display: inline-block; }
+        #map { flex: 1; width: 100%; background: #222; }
+        
+        .smooth-marker {
+            transition: transform 0.2s linear !important;
+        }
+        
+        .car-marker-html {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            background: #ff3b30;
+            color: #fff;
+            font-family: Arial, sans-serif;
+            font-size: 10px;
+            font-weight: bold;
+            border: 2px solid #fff;
+            border-radius: 50%;
+            width: 20px;
+            height: 20px;
+            box-shadow: 0 0 10px rgba(255, 59, 48, 0.8);
+            text-align: center;
+            line-height: 20px;
+        }
+    </style>
+</head>
+<body>
+
+<div id="header">
+    <div id="title">OIC LIVE TRACKER</div>
+    <div id="list_panel"></div>
+</div>
+
+<div id="map"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/9.22.1/firebase-app.js";
+    import { getDatabase, ref, onValue } from "https://www.gstatic.com/firebasejs/9.22.1/firebase-database.js";
+
+    const firebaseConfig = {
+        databaseURL: "https://gps-plot-8a10b-default-rtdb.asia-southeast1.firebasedatabase.app/"
+    };
+    
+    const app = initializeApp(firebaseConfig);
+    const db = getDatabase(app);
+
+    // 【修正】ズームレベルを「15」にし、サーキット全体が見える広域ビューで初期化
+    const map = L.map('map').setView([34.9150, 134.2210], 15);
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap'
+    }).addTo(map);
+
+    const activeCars = {};
+    const tailColors = ['#ff9500', '#007aff', '#4cd964', '#ffcc00', '#5856d6', '#5ac8fa', '#ff2d55'];
+    let colorIndex = 0;
+
+    const carsRef = ref(db, 'cars');
+    
+    onValue(carsRef, (snapshot) => {
+        const allCarsData = snapshot.val();
+        if (!allCarsData) return;
+
+        let listHtml = "";
+
+        Object.keys(allCarsData).forEach((carNo) => {
+            const data = allCarsData[carNo];
+            if (!data) return;
+
+            const lat = parseFloat(data.lat);
+            const lng = parseFloat(data.lng);
+            const spd = data.spd ? parseFloat(data.spd) : 0;
+            const ts = data.ts || Date.now();
+
+            if (isNaN(lat) || isNaN(lng) || lat === 0 || lng === 0) return;
+
+            const newPos = [lat, lng];
+            listHtml += `<div class="car-status-box">#<span style="color:#00ffff;font-weight:bold;">${carNo}</span>: <span style="color:#0f0;">${spd.toFixed(0)}</span>km/h</div> `;
+
+            if (!activeCars[carNo]) {
+                const currentLineColor = tailColors[colorIndex % tailColors.length];
+                colorIndex++;
+
+                const customIcon = L.divIcon({
+                    className: 'smooth-marker',
+                    html: `<div class="car-marker-html" style="background:${currentLineColor};">${carNo}</div>`,
+                    iconSize: [24, 24],
+                    iconAnchor: [12, 12]
+                });
+
+                const marker = L.marker(newPos, { icon: customIcon }).addTo(map);
+
+                const line = L.polyline([], {
+                    color: currentLineColor,
+                    weight: 4,
+                    opacity: 0.7,
+                    lineJoin: 'round'
+                }).addTo(map);
+
+                activeCars[carNo] = {
+                    marker: marker,
+                    line: line,
+                    history: [newPos]
+                };
+
+                // 【修正】新しい車両データを検知した瞬間に、カメラをその座標へ強制ジャンプ移動
+                map.setView(newPos, 16); 
+            } else {
+                activeCars[carNo].marker.setLatLng(newPos);
+            }
+
+            const carObj = activeCars[carNo];
+            carObj.history.push(newPos);
+            if (carObj.history.length > 12) {
+                carObj.history.shift();
+            }
+            carObj.line.setLatLngs(carObj.history);
+        });
+
+        document.getElementById('list_panel').innerHTML = listHtml;
+    });
+</script>
+</body>
+</html>
